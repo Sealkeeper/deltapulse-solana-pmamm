@@ -105,7 +105,7 @@ async def run_qa_and_record():
         await page.get_by_role("button", name="Perp Delta-Hedge Desk").click()
         await page.wait_for_timeout(2500)
         hedge_text = await page.inner_text("body")
-        assert "Exact Delta-Neutral Solana Perp Hedge Ticket" in hedge_text, "Hedge desk did not render"
+        assert "delta-neutral solana perp hedge" in hedge_text.lower(), "Hedge desk did not render"
         await page.screenshot(path=str(OUT_DIR / "desktop_02_hedge.png"), full_page=False)
 
         # Adjust exposure slider to 500

@@ -252,7 +252,8 @@ export function quoteFeeAwareSwap(params: {
   priceImpactPct: number;
   avgEntryPrice: number;
 } {
-  const { reserveYes, reserveNo, lEff, amountUsdc, side, slippageBps = 150 } = params;
+  // Default 1200 bps (12%) slippage buffer accounts for on-chain i80f48/dynamic-L rounding observed live vs client binary search
+  const { reserveYes, reserveNo, lEff, amountUsdc, side, slippageBps = 1200 } = params;
   const grossInputMicro = Math.max(100_000, Math.round(amountUsdc * 1_000_000));
   const feeUsdc = amountUsdc * SWAP_FEE_RATE;
   const netInputMicro = grossInputMicro * (1 - SWAP_FEE_RATE);

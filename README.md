@@ -59,6 +59,16 @@ All 10 binary barrier markets and 7 multi-outcome `GroupMarket` PDAs in [`src/co
 | `SOL Price Band Dec 19` | GroupMarket | `GYHUREXPUe4qc1wsXQxsHQrhrUv2fw4bDMjxXEKkDrH3` | [Solana Explorer](https://explorer.solana.com/address/GYHUREXPUe4qc1wsXQxsHQrhrUv2fw4bDMjxXEKkDrH3?cluster=devnet) |
 | `Where will SOL close Friday?` | GroupMarket | `4ujw5MpEAyeSkSW3n1FZ89kSWUsYLvh3J4i8FBExBLVo` | [Solana Explorer](https://explorer.solana.com/address/4ujw5MpEAyeSkSW3n1FZ89kSWUsYLvh3J4i8FBExBLVo?cluster=devnet) |
 
+### Verified Finalized Devnet Transactions (Builder `5vgRnn2v...NFAeyw` -> `GV1FMGHR...N16y`)
+
+| Action | Market Pool | Size | Finalized Slot | Explorer Proof |
+| --- | --- | --- | :---: | --- |
+| `Swap (usdcToYes)` | `SOL > $67 on Dec 17 20:00 UTC` | `15 mUSDC` | `530550502` | [2sp4qzyF…mgDx](https://explorer.solana.com/tx/2sp4qzyFoUc6UZgUwXV5okVQTmuhMpMzXVYXsUCxcwe5fyFPCcbNeLTEkRH9igSHYLPT1raanCyQxSGCD8zfmgDx?cluster=devnet) |
+| `Swap (usdcToNo)` | `BTC > $50,500 on Dec 17 20:00 UTC` | `15 mUSDC` | `530550646` | [5421iDLk…nDDs](https://explorer.solana.com/tx/5421iDLkR35Sfx8gfekfpeko4QCx9r3hrT9G5aNwEbxJfGP3YeKkGfgdgmofETEeodY5deZPJAnMkTwHssMwnDDs?cluster=devnet) |
+| `Swap (usdcToYes)` | `ETH > $1,550 on Dec 17 20:00 UTC` | `12 mUSDC` | `530550784` | [Y6JEDMri…jYpN](https://explorer.solana.com/tx/Y6JEDMripUAaHpQBNGAdrFayECURJ4BqGLKdDzie3C2H1qZBrnrYcayWpdrJ8JvUGR5FjAT6vSGtSv4hDSDjYpN?cluster=devnet) |
+| `DepositLiquidity` | `SOL > $67 on Dec 17 20:00 UTC` | `20 mUSDC` | `530550920` | [2SvyuiQU…QVLe](https://explorer.solana.com/tx/2SvyuiQUSJcCtBhaSi3KFzgZR81viSAXYimBABHw2RHGhgFfpdLSEKf4MznURMvcc3JAB9eh5VnQRyBD88HnQVLe?cluster=devnet) |
+| `Faucet Funding` | Builder Devnet Wallet | `1000 mUSDC + 0.2 SOL` | `530549353` | [84Y4HWPY…UnDd](https://explorer.solana.com/tx/84Y4HWPYXtnLHkfbP25dnx4oFGtcdSFdM9yTjKh2QNTZwxBo2MWGacoVjLE4cjCcMoWpFYAUaL3PzqLGzLZUnDd?cluster=devnet) |
+
 ---
 
 ## Single-Command Reproducibility Guide

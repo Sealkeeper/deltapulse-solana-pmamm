@@ -135,5 +135,52 @@
   ],
   "groupMarket": null,
   "commitmentVault": null,
-  "seededSwaps": []
+  "seededSwaps": [
+    {
+      "kind": "swap",
+      "marketName": "SOL > $67 on Dec 17 20:00 UTC",
+      "marketPda": "BeXu9LQMbwc7SrVfAJNZzdGsfRD3WeSzs6v4nVD5NhwE",
+      "direction": "usdcToYes",
+      "amountUsdc": 15,
+      "sig": "2sp4qzyFoUc6UZgUwXV5okVQTmuhMpMzXVYXsUCxcwe5fyFPCcbNeLTEkRH9igSHYLPT1raanCyQxSGCD8zfmgDx",
+      "slot": 530550502,
+      "confirmationStatus": "finalized"
+    },
+    {
+      "kind": "swap",
+      "marketName": "BTC > $50,500 on Dec 17 20:00 UTC",
+      "marketPda": "5rLRmseuxS1Y8KcDBbJR77ogjJhLWin9C7i36xye2Giy",
+      "direction": "usdcToNo",
+      "amountUsdc": 15,
+      "sig": "5421iDLkR35Sfx8gfekfpeko4QCx9r3hrT9G5aNwEbxJfGP3YeKkGfgdgmofETEeodY5deZPJAnMkTwHssMwnDDs",
+      "slot": 530550646,
+      "confirmationStatus": "finalized"
+    },
+    {
+      "kind": "swap",
+      "marketName": "ETH > $1,550 on Dec 17 20:00 UTC",
+      "marketPda": "9TfqREiCKvsHtzSDsDrKQAk3Ls5ANiGSs3HBFRqMp1Yx",
+      "direction": "usdcToYes",
+      "amountUsdc": 12,
+      "sig": "Y6JEDMripUAaHpQBNGAdrFayECURJ4BqGLKdDzie3C2H1qZBrnrYcayWpdrJ8JvUGR5FjAT6vSGtSv4hDSDjYpN",
+      "slot": 530550784,
+      "confirmationStatus": "finalized"
+    },
+    {
+      "kind": "depositLiquidity",
+      "marketName": "SOL > $67 on Dec 17 20:00 UTC",
+      "marketPda": "BeXu9LQMbwc7SrVfAJNZzdGsfRD3WeSzs6v4nVD5NhwE",
+      "direction": "LP +20 mUSDC",
+      "amountUsdc": 20,
+      "sig": "2SvyuiQUSJcCtBhaSi3KFzgZR81viSAXYimBABHw2RHGhgFfpdLSEKf4MznURMvcc3JAB9eh5VnQRyBD88HnQVLe",
+      "slot": 530550920,
+      "confirmationStatus": "finalized"
+    }
+  ],
+  "faucetFundedSig": "84Y4HWPYXtnLHkfbP25dnx4oFGtcdSFdM9yTjKh2QNTZwxBo2MWGacoVjLE4cjCcMoWpFYAUaL3PzqLGzLZUnDd",
+  "lastVerifiedSwapAtIso": "2026-12-07T18:22:48.221Z",
+  "builderFinalBalances": {
+    "sol": 0.1948,
+    "usdc": 938
+  }
 }

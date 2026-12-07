@@ -46,11 +46,16 @@ import {
   type JudgeAuditReportInput,
 } from "./lib/quant";
 import { HedgeStressTestChart, LiquidityDecayChart, PerpHedgeShockChart } from "./components/Charts";
+import deploymentManifest from "./config/devnet-deployments.json";
 
 const BUILDER_AUTHORITY = "5vgRnn2vGHMVXcUZ8kyFv226NAi4fDPYL55exNF7Aeyw";
 
 function solanaExplorerAddressUrl(addr: string): string {
   return `https://explorer.solana.com/address/${addr}?cluster=devnet`;
+}
+
+function solanaExplorerTxUrl(sig: string): string {
+  return `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
 }
 
 function triggerDownload(filename: string, content: string, mimeType: string): void {
@@ -901,6 +906,54 @@ export default function App() {
                       >
                         Explorer <ExternalLink className="w-2.5 h-2.5" />
                       </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {Array.isArray(deploymentManifest.seededSwaps) && deploymentManifest.seededSwaps.length > 0 && (
+              <div className="rounded-xl bg-[#060b16] border border-slate-800 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <span className="font-semibold text-emerald-300">
+                    Verified Finalized Devnet Transactions ({deploymentManifest.seededSwaps.length} Builder Txs on GV1F…N16y)
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    Commitment: finalized · err: null
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {deploymentManifest.seededSwaps.map((tx) => (
+                    <div
+                      key={tx.sig}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-200 truncate">
+                          {tx.marketName} · {tx.direction} ({tx.amountUsdc} mUSDC)
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-500">
+                          {tx.sig.slice(0, 10)}…{tx.sig.slice(-6)} · Slot #{tx.slot.toLocaleString("en-US")}
+                        </div>
+                      </div>
+                      <div className="shrink-0 flex items-center gap-2 font-mono text-[10px]">
+                        <a
+                          href={solanaExplorerTxUrl(tx.sig)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 inline-flex items-center gap-0.5"
+                        >
+                          Tx <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                        <a
+                          href={solscanTxUrl(tx.sig, "devnet")}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sky-300 hover:text-sky-200 inline-flex items-center gap-0.5"
+                        >
+                          Solscan <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                      </div>
                     </div>
                   ))}
                 </div>
