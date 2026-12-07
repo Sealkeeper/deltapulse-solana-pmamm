@@ -134,7 +134,20 @@
     }
   ],
   "groupMarket": null,
-  "commitmentVault": null,
+  "commitmentVault": {
+    "name": "JUP-PERP > $0.25 Crowd Vault",
+    "asset": "JUP",
+    "strike": 0.25,
+    "vaultId": "3934300073032",
+    "vaultPda": "GzdbixeLMopAi9FfemGkQSYy9xwX2UmN2xvGgy1xq4LG",
+    "minTotalUsdc": 50,
+    "createSig": "tvHjMS5sL5TVsinoAJTdTQDxCqCwsARwcM1fCArpjmUQhuLHF8LS5nhB24sEiUbvzFAgHbp2oeq2G4nS96Z8LCb",
+    "createSlot": 530588020,
+    "commitYesSig": "46j541vGm5KqNtBugjkA61rLJGPZ3S8GVfyaUgAsPZpr3vjxPT5xd4f5jsmMNLnqKucDXR5m7nrwdo7MwDVwXw9K",
+    "commitYesSlot": 530588028,
+    "commitNoSig": "3nczcavJgYaRFeaF5oPs5CVBLj4m5rmV7VarufSmaYMbq99SrTztKx3Q5mF7hdgeVY7NQtCE5ToRpNgJbBQxttaK",
+    "commitNoSlot": 530588037
+  },
   "seededSwaps": [
     {
       "kind": "swap",
@@ -175,12 +188,42 @@
       "sig": "2SvyuiQUSJcCtBhaSi3KFzgZR81viSAXYimBABHw2RHGhgFfpdLSEKf4MznURMvcc3JAB9eh5VnQRyBD88HnQVLe",
       "slot": 530550920,
       "confirmationStatus": "finalized"
+    },
+    {
+      "kind": "createVault",
+      "marketName": "JUP-PERP > $0.25 Crowd Vault",
+      "marketPda": "GzdbixeLMopAi9FfemGkQSYy9xwX2UmN2xvGgy1xq4LG",
+      "direction": "Init Crowd Vault (50 mUSDC min)",
+      "amountUsdc": 0,
+      "sig": "tvHjMS5sL5TVsinoAJTdTQDxCqCwsARwcM1fCArpjmUQhuLHF8LS5nhB24sEiUbvzFAgHbp2oeq2G4nS96Z8LCb",
+      "slot": 530588020,
+      "confirmationStatus": "finalized"
+    },
+    {
+      "kind": "vaultCommit",
+      "marketName": "JUP-PERP > $0.25 Crowd Vault",
+      "marketPda": "GzdbixeLMopAi9FfemGkQSYy9xwX2UmN2xvGgy1xq4LG",
+      "direction": "vaultCommit YES",
+      "amountUsdc": 25,
+      "sig": "46j541vGm5KqNtBugjkA61rLJGPZ3S8GVfyaUgAsPZpr3vjxPT5xd4f5jsmMNLnqKucDXR5m7nrwdo7MwDVwXw9K",
+      "slot": 530588028,
+      "confirmationStatus": "finalized"
+    },
+    {
+      "kind": "vaultCommit",
+      "marketName": "JUP-PERP > $0.25 Crowd Vault",
+      "marketPda": "GzdbixeLMopAi9FfemGkQSYy9xwX2UmN2xvGgy1xq4LG",
+      "direction": "vaultCommit NO",
+      "amountUsdc": 15,
+      "sig": "3nczcavJgYaRFeaF5oPs5CVBLj4m5rmV7VarufSmaYMbq99SrTztKx3Q5mF7hdgeVY7NQtCE5ToRpNgJbBQxttaK",
+      "slot": 530588037,
+      "confirmationStatus": "finalized"
     }
   ],
   "faucetFundedSig": "84Y4HWPYXtnLHkfbP25dnx4oFGtcdSFdM9yTjKh2QNTZwxBo2MWGacoVjLE4cjCcMoWpFYAUaL3PzqLGzLZUnDd",
   "lastVerifiedSwapAtIso": "2026-12-07T18:22:48.221Z",
   "builderFinalBalances": {
-    "sol": 0.1948,
-    "usdc": 938
+    "sol": 0.1923,
+    "usdc": 898
   }
 }

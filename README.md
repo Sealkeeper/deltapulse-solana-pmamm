@@ -67,6 +67,9 @@ All 10 binary barrier markets and 7 multi-outcome `GroupMarket` PDAs in [`src/co
 | `Swap (usdcToNo)` | `BTC > $50,500 on Dec 17 20:00 UTC` | `15 mUSDC` | `530550646` | [5421iDLk…nDDs](https://explorer.solana.com/tx/5421iDLkR35Sfx8gfekfpeko4QCx9r3hrT9G5aNwEbxJfGP3YeKkGfgdgmofETEeodY5deZPJAnMkTwHssMwnDDs?cluster=devnet) |
 | `Swap (usdcToYes)` | `ETH > $1,550 on Dec 17 20:00 UTC` | `12 mUSDC` | `530550784` | [Y6JEDMri…jYpN](https://explorer.solana.com/tx/Y6JEDMripUAaHpQBNGAdrFayECURJ4BqGLKdDzie3C2H1qZBrnrYcayWpdrJ8JvUGR5FjAT6vSGtSv4hDSDjYpN?cluster=devnet) |
 | `DepositLiquidity` | `SOL > $67 on Dec 17 20:00 UTC` | `20 mUSDC` | `530550920` | [2SvyuiQU…QVLe](https://explorer.solana.com/tx/2SvyuiQUSJcCtBhaSi3KFzgZR81viSAXYimBABHw2RHGhgFfpdLSEKf4MznURMvcc3JAB9eh5VnQRyBD88HnQVLe?cluster=devnet) |
+| `InitializeVault` | `JUP-PERP > $0.25 Crowd Vault` ([Gzdb…q4LG](https://explorer.solana.com/address/GzdbixeLMopAi9FfemGkQSYy9xwX2UmN2xvGgy1xq4LG?cluster=devnet)) | `50 mUSDC min` | `530588020` | [tvHjMS5s…8LCb](https://explorer.solana.com/tx/tvHjMS5sL5TVsinoAJTdTQDxCqCwsARwcM1fCArpjmUQhuLHF8LS5nhB24sEiUbvzFAgHbp2oeq2G4nS96Z8LCb?cluster=devnet) |
+| `VaultCommit (YES)` | `JUP-PERP > $0.25 Crowd Vault` | `25 mUSDC` | `530588028` | [46j541vG…Xw9K](https://explorer.solana.com/tx/46j541vGm5KqNtBugjkA61rLJGPZ3S8GVfyaUgAsPZpr3vjxPT5xd4f5jsmMNLnqKucDXR5m7nrwdo7MwDVwXw9K?cluster=devnet) |
+| `VaultCommit (NO)` | `JUP-PERP > $0.25 Crowd Vault` | `15 mUSDC` | `530588037` | [3nczcavJ…ttaK](https://explorer.solana.com/tx/3nczcavJgYaRFeaF5oPs5CVBLj4m5rmV7VarufSmaYMbq99SrTztKx3Q5mF7hdgeVY7NQtCE5ToRpNgJbBQxttaK?cluster=devnet) |
 | `Faucet Funding` | Builder Devnet Wallet | `1000 mUSDC + 0.2 SOL` | `530549353` | [84Y4HWPY…UnDd](https://explorer.solana.com/tx/84Y4HWPYXtnLHkfbP25dnx4oFGtcdSFdM9yTjKh2QNTZwxBo2MWGacoVjLE4cjCcMoWpFYAUaL3PzqLGzLZUnDd?cluster=devnet) |
 
 ---
