@@ -3,6 +3,7 @@
 [![CI & Pages](https://github.com/Sealkeeper/deltapulse-solana-pmamm/actions/workflows/ci-pages.yml/badge.svg)](https://github.com/Sealkeeper/deltapulse-solana-pmamm/actions/workflows/ci-pages.yml)
 
 **Live App (Solana Devnet):** https://sealkeeper.github.io/deltapulse-solana-pmamm/  
+**65s HD Voiced Demo Video:** https://sealkeeper.github.io/deltapulse-solana-pmamm/demo.html  
 **On-Chain `pm-AMM` Program (Devnet):** [`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`](https://solscan.io/account/GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y?cluster=devnet)  
 **Built for:** Solana Foundation **Perps & Prediction Markets Hackathon** (Dec 2026) + **PREDICT Spark `pm-AMM` Track**
 

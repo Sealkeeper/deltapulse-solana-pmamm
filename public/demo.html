@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23070b14'/%3E%3Cpath d='M18 4L8 18h7l-1 10 10-14h-7l1-10z' fill='%2310b981'/%3E%3C/svg%3E"
+    />
+    <title>DeltaPulse — 65s HD Hackathon Demo (Solana Perps & Prediction Markets)</title>
+    <style>
+      body {
+        margin: 0;
+        background: #070b14;
+        color: #f1f5f9;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      }
+      .wrap {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 28px 18px 48px;
+      }
+      .badge {
+        display: inline-block;
+        font-size: 11px;
+        font-family: ui-monospace, monospace;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(16, 185, 129, 0.14);
+        color: #6ee7b7;
+        border: 1px solid rgba(16, 185, 129, 0.35);
+      }
+      h1 {
+        margin: 10px 0 6px;
+        font-size: 26px;
+      }
+      p.sub {
+        margin: 0 0 20px;
+        color: #94a3b8;
+        font-size: 14px;
+      }
+      .player {
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid #1e293b;
+        background: #000;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+      }
+      video {
+        width: 100%;
+        display: block;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 18px;
+      }
+      a.btn {
+        text-decoration: none;
+        padding: 10px 16px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        border: 1px solid #334155;
+        color: #e2e8f0;
+        background: #0f172a;
+      }
+      a.btn.primary {
+        background: #10b981;
+        color: #020617;
+        border-color: #10b981;
+      }
+      .chapters {
+        margin-top: 22px;
+        padding: 16px 18px;
+        border-radius: 14px;
+        background: #0c1322;
+        border: 1px solid #1e293b;
+        font-size: 13px;
+        color: #cbd5e1;
+        line-height: 1.7;
+      }
+      .chapters strong {
+        color: #6ee7b7;
+        font-family: ui-monospace, monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <span class="badge">SOLANA PERPS &amp; PREDICTION MARKETS HACKATHON · DEC 2026</span>
+      <h1>DeltaPulse — 65s HD Voiced Demo Walkthrough</h1>
+      <p class="sub">
+        Perp-Hedged Paradigm <code>pm-AMM</code> Terminal · Multi-Outcome Coherence Arb Engine · 3-Venue Oracle Resolver on Solana Devnet (<code>GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y</code>)
+      </p>
+      <div class="player">
+        <video controls playsinline preload="metadata" src="./DeltaPulse_Solana_Hackathon_Demo.mp4"></video>
+      </div>
+      <div class="links">
+        <a class="btn primary" href="./">Launch Live Solana Devnet App →</a>
+        <a class="btn" href="https://github.com/Sealkeeper/deltapulse-solana-pmamm" target="_blank" rel="noreferrer">GitHub Repository</a>
+        <a class="btn" href="https://solscan.io/account/GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y?cluster=devnet" target="_blank" rel="noreferrer">Solscan Devnet Program</a>
+        <a class="btn" href="./DeltaPulse_Solana_Hackathon_Demo.mp4" download>Download MP4 (3.5 MB)</a>
+      </div>
+      <div class="chapters">
+        <div><strong>00:00 – 00:18</strong> Live Solana Devnet 2-RPC batch sync of 10 crypto barrier pools ($13.9k TVL) + Hyperliquid/OKX/CoinGecko perp feeds + Paradigm dynamic liquidity decay L_eff(t) + 1-tap trade</div>
+        <div><strong>00:18 – 00:34</strong> Perp Delta-Hedge Desk: Black-Scholes digital Greeks, exact SHORT/LONG Solana perp hedge ticket, live funding carry &amp; ±20% spot shock stress test</div>
+        <div><strong>00:34 – 00:50</strong> Multi-Outcome Coherence Arb Scanner: 7 live Devnet GroupMarkets (Σpᵢ up to 135.6% / down to 66.1%) + 1-tap rebalancing swap execution</div>
+        <div><strong>00:50 – 01:05</strong> 3-Venue Perp Oracle Quorum (&lt;50 bps circuit breaker) + open-source deterministic <code>scripts/perp_oracle_resolver.cjs</code> CLI</div>
+      </div>
+    </div>
+  </body>
+</html>

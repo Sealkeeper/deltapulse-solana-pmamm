@@ -2,7 +2,7 @@ node_modules/
 dist/
 .keys/
 artifacts_qa/
-*.mp4
+/DeltaPulse_Solana_Hackathon_Demo.mp4
 *.keypair.json
 devnet-wallet.json
 .env
