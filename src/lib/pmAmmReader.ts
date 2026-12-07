@@ -134,8 +134,8 @@ function mapDecodedMarket(pdaStr: string, a: any, now: number): LiveOnChainMarke
 }
 
 /**
- * Fast (<500ms) live Solana Devnet sync: directly fetches all curated deep crypto barrier PDAs
- * and multi-outcome GroupMarket PDAs + legs straight from GV1F...N16y on Devnet RPC.
+ * Ultra-efficient 2-RPC-call Solana Devnet batch loader using getMultipleAccountsInfo.
+ * Avoids public Devnet rate limits while decoding 100% live reserves from GV1F...N16y.
  */
 export async function fetchCuratedLiveDevnetState(connection: Connection): Promise<{
   markets: LiveOnChainMarket[];
@@ -145,72 +145,87 @@ export async function fetchCuratedLiveDevnetState(connection: Connection): Promi
   const client = PmAmmClient.readOnly(connection, DEVNET.programId, DEVNET.usdcMint);
   const now = Math.floor(Date.now() / 1000);
 
-  const marketSpecs = deploymentManifest.binaryMarkets;
-  const groupSpecs = deploymentManifest.curatedGroups || [];
+  const marketPks = deploymentManifest.binaryMarkets.map((s) => new PublicKey(s.marketPda));
+  const groupPks = (deploymentManifest.curatedGroups || []).map((g) => new PublicKey(g.groupPda));
 
-  const [marketAccounts, groupAccounts] = await Promise.all([
-    Promise.all(
-      marketSpecs.map(async (s) => {
-        try {
-          const acc = await client.fetchMarket(new PublicKey(s.marketPda));
-          return acc ? mapDecodedMarket(s.marketPda, acc, now) : null;
-        } catch {
-          return null;
-        }
-      }),
-    ),
-    Promise.all(
-      groupSpecs.map(async (g) => {
-        try {
-          const acc = await client.fetchGroup(new PublicKey(g.groupPda));
-          return acc ? { pda: g.groupPda, acc } : null;
-        } catch {
-          return null;
-        }
-      }),
-    ),
-  ]);
+  // Batch Call #1: Fetch all 10 binary markets + all 7 group accounts in ONE single RPC call!
+  const batch1Pks = [...marketPks, ...groupPks];
+  const batch1Infos = await connection.getMultipleAccountsInfo(batch1Pks, "confirmed");
 
-  const markets = marketAccounts.filter((m): m is LiveOnChainMarket => m !== null);
+  const markets: LiveOnChainMarket[] = [];
+  for (let i = 0; i < marketPks.length; i++) {
+    const info = batch1Infos[i];
+    if (!info?.data) continue;
+    try {
+      const decoded = client.program.coder.accounts.decode("market", info.data);
+      const mapped = mapDecodedMarket(marketPks[i].toBase58(), decoded, now);
+      if (mapped) markets.push(mapped);
+    } catch {
+      // Skip malformed account
+    }
+  }
   markets.sort((a, b) => b.poolValueUsd - a.poolValueUsd);
 
-  const validGroups = groupAccounts.filter((x): x is NonNullable<typeof x> => x !== null);
-  const groups: LiveOnChainGroup[] = [];
+  // Decode all GroupMarket accounts and collect every leg PDA into a single batch!
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const decodedGroups: Array<{ pda: string; acc: any; legPks: PublicKey[] }> = [];
+  const allLegPks: PublicKey[] = [];
 
-  await Promise.all(
-    validGroups.map(async ({ pda, acc }) => {
+  for (let j = 0; j < groupPks.length; j++) {
+    const info = batch1Infos[marketPks.length + j];
+    if (!info?.data) continue;
+    try {
+      const acc = client.program.coder.accounts.decode("groupMarket", info.data);
       const legPks: PublicKey[] = [];
-      for (let i = 0; i < acc.legCount; i++) {
-        const pk = acc.legs[i] as PublicKey | undefined;
-        if (pk && pk.toBase58() !== ZERO_PUBKEY) legPks.push(pk);
+      for (let k = 0; k < acc.legCount; k++) {
+        const pk = acc.legs[k] as PublicKey | undefined;
+        if (pk && pk.toBase58() !== ZERO_PUBKEY) {
+          legPks.push(pk);
+          allLegPks.push(pk);
+        }
       }
-      const legResults = await Promise.all(
-        legPks.map(async (pk) => {
-          try {
-            const m = await client.fetchMarket(pk);
-            return m ? mapDecodedMarket(pk.toBase58(), m, now) : null;
-          } catch {
-            return null;
-          }
-        }),
-      );
-      const legs = legResults.filter((l): l is LiveOnChainMarket => l !== null);
-      if (legs.length >= 2) {
-        groups.push({
-          groupId: acc.groupId.toString(),
-          groupPda: pda,
-          name: decodeOnChainName(acc.name as unknown as number[]),
-          endTs: Number(acc.endTs.toString()),
-          legCount: acc.legCount,
-          resolved: Boolean(acc.resolved),
-          totalSeededBps: Number(acc.totalSeededBps ?? 10000),
-          legs,
-        });
-      }
-    }),
-  );
+      decodedGroups.push({ pda: groupPks[j].toBase58(), acc, legPks });
+    } catch {
+      // Skip malformed group
+    }
+  }
 
-  // Sort largest absolute coherence drift first so top arb opportunities appear immediately
+  // Batch Call #2: Fetch ALL leg Market accounts across all 7 groups in ONE single RPC call!
+  const legByPda = new Map<string, LiveOnChainMarket>();
+  if (allLegPks.length > 0) {
+    const legInfos = await connection.getMultipleAccountsInfo(allLegPks, "confirmed");
+    for (let i = 0; i < allLegPks.length; i++) {
+      const info = legInfos[i];
+      if (!info?.data) continue;
+      try {
+        const decoded = client.program.coder.accounts.decode("market", info.data);
+        const mapped = mapDecodedMarket(allLegPks[i].toBase58(), decoded, now);
+        if (mapped) legByPda.set(mapped.marketPda, mapped);
+      } catch {
+        // Skip malformed leg
+      }
+    }
+  }
+
+  const groups: LiveOnChainGroup[] = [];
+  for (const { pda, acc, legPks } of decodedGroups) {
+    const legs = legPks
+      .map((pk) => legByPda.get(pk.toBase58()))
+      .filter((l): l is LiveOnChainMarket => Boolean(l));
+    if (legs.length >= 2) {
+      groups.push({
+        groupId: acc.groupId.toString(),
+        groupPda: pda,
+        name: decodeOnChainName(acc.name as unknown as number[]),
+        endTs: Number(acc.endTs.toString()),
+        legCount: acc.legCount,
+        resolved: Boolean(acc.resolved),
+        totalSeededBps: Number(acc.totalSeededBps ?? 10000),
+        legs,
+      });
+    }
+  }
+
   groups.sort((a, b) => {
     const driftA = Math.abs(a.legs.reduce((s, l) => s + l.priceYes, 0) - 1);
     const driftB = Math.abs(b.legs.reduce((s, l) => s + l.priceYes, 0) - 1);

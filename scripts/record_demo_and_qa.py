@@ -19,12 +19,12 @@ TARGET_URL = os.environ.get("DELTAPULSE_URL", "http://127.0.0.1:4173/")
 
 NARRATION = (
     "Meet DeltaPulse — a perp-hedged prediction market terminal built on Paradigm's dynamic pm-AMM on Solana. "
-    "Right on load, DeltaPulse syncs live Solana Devnet pools directly from program G V 1 F, pairing real on-chain reserves with live perpetual futures mark prices and funding rates from Hyperliquid, OKX, and CoinGecko. "
-    "Traders immediately see the live quant edge between pm-AMM odds and funding-adjusted Black-Scholes fair value, inspect Paradigm's time-decaying liquidity curve that bounds LP LVR, and execute trades in one tap using an auto-funded Devnet burner wallet. "
-    "On the Perp Delta-Hedge Desk, DeltaPulse calculates analytical digital Greeks and outputs the exact Solana perpetual hedge ticket—showing how a matching short perp flattens local spot shock variance across twenty-percent market moves. "
-    "Next, the Coherence Arb Scanner monitors live multi-outcome GroupMarkets on Devnet, flagging probability sums drifting past one hundred percent and routing one-tap rebalancing swaps to the richest leg. "
-    "Finally, our open-source multi-venue Oracle Resolver enforces a fifty-basis-point cross-venue quorum circuit breaker before deterministic on-chain settlement. "
-    "DeltaPulse — live on Solana Devnet, open source, and ready to trade today."
+    "On load, DeltaPulse batches two Solana Devnet RPC calls to sync ten live crypto barrier pools from program G V 1 F, pairing real on-chain reserves with live perpetual mark prices and funding rates from Hyperliquid, OKX, and CoinGecko. "
+    "Traders immediately spot the quant edge against Black-Scholes fair value, inspect Paradigm's time-decaying liquidity curve that bounds LP LVR, and trade in one tap with an auto-funded Devnet burner wallet. "
+    "On the Perp Delta-Hedge Desk, DeltaPulse calculates analytical digital Greeks and outputs the exact Solana perpetual hedge ticket, flattening spot shock variance across twenty-percent market moves. "
+    "Next, the Coherence Arb Scanner tracks live multi-outcome GroupMarkets on Devnet, flagging probability sums drifting past one hundred percent and routing one-tap rebalancing swaps. "
+    "Finally, our open-source Oracle Resolver enforces a fifty-basis-point multi-venue quorum before deterministic on-chain settlement. "
+    "DeltaPulse — live on Solana Devnet today."
 )
 
 
@@ -82,28 +82,30 @@ async def run_qa_and_record():
         assert "SOL > $67" in body_text or "BTC > $50,500" in body_text, "Live Devnet markets did not render"
 
         await page.screenshot(path=str(OUT_DIR / "desktop_01_trade.png"), full_page=False)
-        await page.wait_for_timeout(3500)
+        await page.wait_for_timeout(4500)
 
         # Click $25 quick button and execute 1-tap order
         btn25 = page.get_by_role("button", name="$25").first
         if await btn25.count():
             await btn25.click()
-            await page.wait_for_timeout(1200)
+            await page.wait_for_timeout(1500)
 
         exec_btn = page.locator("button").filter(has_text="Buy YES").last
         if await exec_btn.count():
             await exec_btn.click()
-            await page.wait_for_timeout(2500)
+            await page.wait_for_timeout(3000)
 
         # Smooth scroll slightly to show Paradigm decay curve + execution ledger
-        await page.mouse.wheel(0, 320)
-        await page.wait_for_timeout(3500)
-        await page.mouse.wheel(0, -320)
-        await page.wait_for_timeout(1000)
+        await page.mouse.wheel(0, 340)
+        await page.wait_for_timeout(4500)
+        await page.mouse.wheel(0, -340)
+        await page.wait_for_timeout(1200)
 
         # Scene 2: Perp Delta-Hedge Desk
         await page.get_by_role("button", name="Perp Delta-Hedge Desk").click()
         await page.wait_for_timeout(2500)
+        hedge_text = await page.inner_text("body")
+        assert "Exact Delta-Neutral Solana Perp Hedge Ticket" in hedge_text, "Hedge desk did not render"
         await page.screenshot(path=str(OUT_DIR / "desktop_02_hedge.png"), full_page=False)
 
         # Adjust exposure slider to 500
@@ -111,33 +113,35 @@ async def run_qa_and_record():
         if await slider.count():
             await slider.fill("500")
             await slider.dispatch_event("change")
-            await page.wait_for_timeout(3500)
-        await page.wait_for_timeout(3500)
+            await page.wait_for_timeout(4500)
+        await page.wait_for_timeout(4500)
 
         # Scene 3: Coherence Arb Scanner
         await page.get_by_role("button", name="Coherence Arb Scanner").click()
         await page.wait_for_timeout(2500)
+        arb_text = await page.inner_text("body")
+        assert "SOL Price Band Dec 19" in arb_text or "Where will SOL close Friday" in arb_text, "Live GroupMarkets did not render"
         await page.screenshot(path=str(OUT_DIR / "desktop_03_coherence.png"), full_page=False)
 
         arb_btn = page.locator("button").filter(has_text="Buy NO").first
         if await arb_btn.count():
             await arb_btn.click()
-            await page.wait_for_timeout(3000)
+            await page.wait_for_timeout(3500)
 
-        await page.mouse.wheel(0, 280)
-        await page.wait_for_timeout(3500)
-        await page.mouse.wheel(0, -280)
-        await page.wait_for_timeout(1000)
+        await page.mouse.wheel(0, 300)
+        await page.wait_for_timeout(4500)
+        await page.mouse.wheel(0, -300)
+        await page.wait_for_timeout(1200)
 
         # Scene 4: Oracle Resolver & Proofs
         await page.get_by_role("button", name="Oracle Resolver & Proofs").click()
         await page.wait_for_timeout(3000)
         await page.screenshot(path=str(OUT_DIR / "desktop_04_oracle.png"), full_page=False)
-        await page.wait_for_timeout(5500)
+        await page.wait_for_timeout(7000)
 
         # Return to Trade Desk hero view for clean outro
         await page.get_by_role("button", name="Trade & Perp Edge").click()
-        await page.wait_for_timeout(4000)
+        await page.wait_for_timeout(8500)
 
         video_path = await page.video.path()
         await context.close()
@@ -146,7 +150,7 @@ async def run_qa_and_record():
         m_ctx = await browser.new_context(viewport={"width": 390, "height": 844})
         m_page = await m_ctx.new_page()
         await m_page.goto(TARGET_URL, wait_until="networkidle", timeout=45000)
-        await m_page.wait_for_timeout(3000)
+        await m_page.wait_for_timeout(4500)
         overflow = await m_page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         await m_page.screenshot(path=str(OUT_DIR / "mobile_01_trade.png"), full_page=False)
         await m_ctx.close()
@@ -158,6 +162,7 @@ async def run_qa_and_record():
     if console_errors:
         print("CONSOLE_ERRORS:", console_errors)
     assert len(js_errors) == 0, f"Page JS errors found: {js_errors}"
+    assert len(console_errors) == 0, f"Console errors found: {console_errors}"
     assert overflow <= 0, f"Mobile horizontal overflow: {overflow}px"
 
     return Path(video_path)

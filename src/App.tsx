@@ -102,17 +102,19 @@ export default function App() {
         fetchCuratedLiveDevnetState(burner.connection),
         fetchAllPerpFeeds(),
       ]);
-      setMarkets(devnetData.markets);
-      setGroups(devnetData.groups);
+      if (devnetData.markets.length > 0) {
+        setMarkets(devnetData.markets);
+        setSelectedPda((prev) => prev ?? devnetData.markets[0].marketPda);
+      }
+      if (devnetData.groups.length > 0) {
+        setGroups(devnetData.groups);
+      }
       setPerpFeeds(feeds);
       setLastSyncTs(Date.now());
-      if (!selectedPda && devnetData.markets.length > 0) {
-        setSelectedPda(devnetData.markets[0].marketPda);
-      }
     } finally {
       setSyncing(false);
     }
-  }, [burner.connection, selectedPda]);
+  }, [burner.connection]);
 
   useEffect(() => {
     syncAll();
@@ -653,7 +655,10 @@ export default function App() {
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-white flex items-center gap-2">
                   <Activity className="w-4 h-4 text-emerald-400" />
-                  Live On-Chain Solana Devnet Crypto Barrier Markets (`@pm-amm/sdk`)
+                  <span>Live On-Chain Solana Devnet Crypto Barrier Markets</span>
+                  <code className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                    @pm-amm/sdk
+                  </code>
                 </h2>
                 <span className="text-[11px] font-mono text-slate-400">
                   {lastSyncTs ? `Synced ${new Date(lastSyncTs).toLocaleTimeString()}` : "Loading…"}
