@@ -369,4 +369,89 @@ export function analyzeGroupCoherence(legs: GroupLegState[], tradeSizeUsdc = 10)
   };
 }
 
+export interface PerpVsBinaryComparison {
+  collateralUsd: number;
+  leverage: number;
+  perpNotionalUsd: number;
+  perpBaseSize: number;
+  perpLiquidationPrice: number;
+  liqBufferPct: number;
+  perpWickedOut: boolean;
+  perpPnlAtTargetUsd: number;
+  perpPnlAfterWickAndRecoveryUsd: number;
+  binarySharesBought: number;
+  binaryMaxLossUsd: number;
+  binaryPnlAtTargetUsd: number;
+  binaryPnlAfterWickAndRecoveryUsd: number;
+  binaryImpliedLeverage: number;
+}
+
+/**
+ * Compares a leveraged Solana Perpetual Long against an equivalent-collateral
+ * non-liquidatable pm-AMM Binary YES option under an intraday wick + target close scenario.
+ */
+export function comparePerpVsBinaryPayoff(params: {
+  collateralUsd: number;
+  leverage: number;
+  spotPrice: number;
+  strikePrice: number;
+  targetClosePrice: number;
+  intradayWickDropPct: number; // positive number, e.g. 9 means -9% drawdown wick
+  reserveYes: number;
+  reserveNo: number;
+  lEff: number;
+}): PerpVsBinaryComparison {
+  const {
+    collateralUsd,
+    leverage,
+    spotPrice,
+    strikePrice,
+    targetClosePrice,
+    intradayWickDropPct,
+    reserveYes,
+    reserveNo,
+    lEff,
+  } = params;
+  const maintMargin = 0.015; // 1.5% maintenance margin typical on Solana perp venues
+  const perpNotionalUsd = collateralUsd * leverage;
+  const perpBaseSize = spotPrice > 0 ? perpNotionalUsd / spotPrice : 0;
+  const liqDropFrac = Math.max(0.01, 1 / Math.max(leverage, 1) - maintMargin);
+  const perpLiquidationPrice = spotPrice * (1 - liqDropFrac);
+  const liqBufferPct = liqDropFrac * 100;
+
+  const wickLowPrice = spotPrice * (1 - Math.abs(intradayWickDropPct) / 100);
+  const perpWickedOut = wickLowPrice <= perpLiquidationPrice;
+
+  const rawPerpTargetPnl = Math.max(-collateralUsd, perpBaseSize * (targetClosePrice - spotPrice));
+  const perpPnlAfterWickAndRecoveryUsd = perpWickedOut ? -collateralUsd : rawPerpTargetPnl;
+
+  const quote = quoteFeeAwareSwap({
+    reserveYes,
+    reserveNo,
+    lEff,
+    amountUsdc: collateralUsd,
+    side: "yes",
+  });
+  const binarySharesBought = quote.estimatedTokens;
+  const finishesInMoney = targetClosePrice > strikePrice;
+  const binaryPnlAtTargetUsd = finishesInMoney ? binarySharesBought - collateralUsd : -collateralUsd;
+
+  return {
+    collateralUsd,
+    leverage,
+    perpNotionalUsd,
+    perpBaseSize,
+    perpLiquidationPrice,
+    liqBufferPct,
+    perpWickedOut,
+    perpPnlAtTargetUsd: rawPerpTargetPnl,
+    perpPnlAfterWickAndRecoveryUsd,
+    binarySharesBought,
+    binaryMaxLossUsd: collateralUsd,
+    binaryPnlAtTargetUsd,
+    binaryPnlAfterWickAndRecoveryUsd: binaryPnlAtTargetUsd, // Path-independent: never liquidated by intraday wicks
+    binaryImpliedLeverage: collateralUsd > 0 ? binarySharesBought / collateralUsd : 0,
+  };
+}
+
 export { expectedDailyLvr, phiInv, poolValue, priceFromReserves };

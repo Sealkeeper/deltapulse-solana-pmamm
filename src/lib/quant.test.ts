@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeGroupCoherence,
   buildLiquidityDecayCurve,
+  comparePerpVsBinaryPayoff,
   computeDigitalOptionGreeks,
   computePerpDeltaHedge,
   quoteFeeAwareSwap,
@@ -84,5 +85,55 @@ describe("DeltaPulse quant engine", () => {
     expect(q.estimatedTokens).toBeGreaterThan(10);
     expect(q.minOutputMicro).toBeGreaterThan(0);
     expect(q.priceAfter).toBeGreaterThan(0.5);
+  });
+
+  it("shows 10x leveraged perp liquidates on a -9.5% wick while pm-AMM binary survives and pays out", () => {
+    const cmp = comparePerpVsBinaryPayoff({
+      collateralUsd: 100,
+      leverage: 10,
+      spotPrice: 62.7,
+      strikePrice: 67,
+      targetClosePrice: 69,
+      intradayWickDropPct: 9.5,
+      reserveYes: 1_500_000_000,
+      reserveNo: 2_500_000_000,
+      lEff: 3_500_000_000,
+    });
+    expect(cmp.perpWickedOut).toBe(true);
+    expect(cmp.perpPnlAfterWickAndRecoveryUsd).toBe(-100);
+    expect(cmp.binaryPnlAfterWickAndRecoveryUsd).toBeGreaterThan(50);
+    expect(cmp.binaryImpliedLeverage).toBeGreaterThan(1.5);
+  });
+
+  it("keeps 3x leveraged perp alive under a -9.5% wick and computes positive target PnL", () => {
+    const cmp = comparePerpVsBinaryPayoff({
+      collateralUsd: 100,
+      leverage: 3,
+      spotPrice: 62.7,
+      strikePrice: 67,
+      targetClosePrice: 69,
+      intradayWickDropPct: 9.5,
+      reserveYes: 1_500_000_000,
+      reserveNo: 2_500_000_000,
+      lEff: 3_500_000_000,
+    });
+    expect(cmp.perpWickedOut).toBe(false);
+    expect(cmp.perpPnlAfterWickAndRecoveryUsd).toBeGreaterThan(25);
+  });
+
+  it("caps pm-AMM binary downside strictly at posted collateral when expiry closes below strike", () => {
+    const cmp = comparePerpVsBinaryPayoff({
+      collateralUsd: 100,
+      leverage: 10,
+      spotPrice: 62.7,
+      strikePrice: 67,
+      targetClosePrice: 55,
+      intradayWickDropPct: 12,
+      reserveYes: 1_500_000_000,
+      reserveNo: 2_500_000_000,
+      lEff: 3_500_000_000,
+    });
+    expect(cmp.binaryPnlAtTargetUsd).toBe(-100);
+    expect(cmp.binaryMaxLossUsd).toBe(100);
   });
 });

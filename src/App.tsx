@@ -31,6 +31,7 @@ import {
 import {
   analyzeGroupCoherence,
   buildLiquidityDecayCurve,
+  comparePerpVsBinaryPayoff,
   computeDigitalOptionGreeks,
   computePerpDeltaHedge,
   quoteFeeAwareSwap,
@@ -85,6 +86,8 @@ export default function App() {
   // Perp Delta-Hedge controls
   const [hedgePositionYes, setHedgePositionYes] = useState<number>(250);
   const [volOverridePct, setVolOverridePct] = useState<number>(78);
+  const [shieldLeverage, setShieldLeverage] = useState<number>(10);
+  const [shieldWickPct, setShieldWickPct] = useState<number>(9.5);
 
   // Coherence arb size
   const [arbSizeUsdc, setArbSizeUsdc] = useState<number>(15);
@@ -166,6 +169,21 @@ export default function App() {
       marketYesPrice: selectedMarket.priceYes,
     });
   }, [selectedMarket, activeFeed, hedgePositionYes, volOverridePct]);
+
+  const liqComparison = useMemo(() => {
+    if (!selectedMarket || !activeFeed || !selectedMarket.inferredStrike) return null;
+    return comparePerpVsBinaryPayoff({
+      collateralUsd: 100,
+      leverage: shieldLeverage,
+      spotPrice: activeFeed.medianPrice,
+      strikePrice: selectedMarket.inferredStrike,
+      targetClosePrice: selectedMarket.inferredStrike * 1.03,
+      intradayWickDropPct: shieldWickPct,
+      reserveYes: selectedMarket.reserveYes,
+      reserveNo: selectedMarket.reserveNo,
+      lEff: selectedMarket.lEff,
+    });
+  }, [selectedMarket, activeFeed, shieldLeverage, shieldWickPct]);
 
   const decayCurve = useMemo(() => {
     if (!selectedMarket) return [];
@@ -1138,6 +1156,100 @@ export default function App() {
                 </p>
                 <PerpHedgeShockChart plan={activeHedgePlan} asset={selectedMarket.inferredAsset} />
               </div>
+
+              {/* Perp Liquidation Shield vs pm-AMM Non-Liquidatable Binary Comparison */}
+              {liqComparison && (
+                <div className="rounded-2xl bg-[#0c1322] border border-slate-800/90 p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-white">
+                        Perp Liquidation Shield vs pm-AMM Non-Liquidatable Binary ($100 Collateral)
+                      </h3>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Scenario: {selectedMarket.inferredAsset} wicks down −{shieldWickPct.toFixed(1)}% intraday, then finishes +3% above strike (${(selectedMarket.inferredStrike! * 1.03).toFixed(selectedMarket.inferredStrike! >= 100 ? 0 : 2)}).
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      {[5, 10, 20].map((lev) => (
+                        <button
+                          key={lev}
+                          onClick={() => setShieldLeverage(lev)}
+                          className={`px-2 py-0.5 rounded font-mono cursor-pointer ${
+                            shieldLeverage === lev
+                              ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                              : "bg-slate-800 text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {lev}× Perp
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                      <span>Simulated Intraday Wick Drawdown</span>
+                      <span className="font-mono text-amber-300">−{shieldWickPct.toFixed(1)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={20}
+                      step={0.5}
+                      value={shieldWickPct}
+                      onChange={(e) => setShieldWickPct(Number(e.target.value))}
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div
+                      className={`rounded-xl p-3.5 border ${
+                        liqComparison.perpWickedOut
+                          ? "bg-rose-500/10 border-rose-500/35"
+                          : "bg-slate-900/80 border-slate-800"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-200">{shieldLeverage}× Leveraged Long Perp</span>
+                        <span
+                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                            liqComparison.perpWickedOut
+                              ? "bg-rose-500/25 text-rose-200"
+                              : "bg-emerald-500/15 text-emerald-300"
+                          }`}
+                        >
+                          {liqComparison.perpWickedOut ? "LIQUIDATED" : "SURVIVED"}
+                        </span>
+                      </div>
+                      <div className="mt-2 font-mono text-lg font-bold text-white">
+                        {liqComparison.perpPnlAfterWickAndRecoveryUsd >= 0 ? "+" : ""}
+                        {fmtUsd(liqComparison.perpPnlAfterWickAndRecoveryUsd, 2)}
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        Liq Price: ${liqComparison.perpLiquidationPrice.toFixed(liqComparison.perpLiquidationPrice >= 100 ? 0 : 2)} (−
+                        {liqComparison.liqBufferPct.toFixed(1)}% buffer)
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl p-3.5 border bg-emerald-500/10 border-emerald-500/35">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-emerald-200">pm-AMM Binary YES Option</span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200">
+                          0% LIQ RISK
+                        </span>
+                      </div>
+                      <div className="mt-2 font-mono text-lg font-bold text-emerald-300">
+                        +{fmtUsd(liqComparison.binaryPnlAfterWickAndRecoveryUsd, 2)}
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-300">
+                        {liqComparison.binarySharesBought.toFixed(1)} YES shares ·{" "}
+                        {liqComparison.binaryImpliedLeverage.toFixed(2)}× implied payout · Max loss capped at $100
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
