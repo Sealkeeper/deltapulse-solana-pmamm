@@ -454,4 +454,254 @@ export function comparePerpVsBinaryPayoff(params: {
   };
 }
 
+export interface HedgeStressScenario {
+  shockPct: number;
+  spotPrice: number;
+  horizonFairProb: number;
+  unhedgedPnlUsd: number;
+  perpPnlUsd: number;
+  hedgedPnlUsd: number;
+  accruedFundingUsd: number;
+  netHedgedWithCarryUsd: number;
+}
+
+export interface HedgeStressMatrix {
+  entryFairProbability: number;
+  entryDeltaPerDollar: number;
+  perpHedgeBase: number;
+  hedgeNotionalUsd: number;
+  effectiveTimeSecs: number;
+  elapsedDays: number;
+  dailyFundingCarryUsd: number;
+  accruedFundingUsd: number;
+  unhedgedStdDevUsd: number;
+  hedgedStdDevUsd: number;
+  localVarianceReductionPct: number; // Across +/-5% and +/-15% shocks
+  fullVarianceReductionPct: number; // Across +/-5%, +/-15%, and +/-30% shocks
+  scenarios: HedgeStressScenario[];
+}
+
+function calcVariance(values: number[]): number {
+  if (values.length === 0) return 0;
+  const mean = values.reduce((s, v) => s + v, 0) / values.length;
+  return values.reduce((s, v) => s + (v - mean) * (v - mean), 0) / values.length;
+}
+
+/**
+ * Computes an interactive multi-horizon stress-test matrix across Spot +/-5%, +/-15%, +/-30%
+ * as time-to-expiry decays, quantifying exact P&L and variance reduction of the Perp-Hedged
+ * pm-AMM portfolio vs. holding the bare Binary Outcome Token unhedged.
+ */
+export function computeHedgeStressMatrix(params: {
+  netYesEquivalent: number;
+  spotPrice: number;
+  strikePrice: number;
+  timeRemainingSecs: number;
+  annualVolPct: number;
+  fundingAprPct: number;
+  marketYesPrice: number;
+  timeHorizonFraction: number; // 1.0 = now, 0.5 = half TTE remaining, 0.15 = near expiry
+  shocksPct?: number[];
+}): HedgeStressMatrix {
+  const {
+    netYesEquivalent,
+    spotPrice,
+    strikePrice,
+    timeRemainingSecs,
+    annualVolPct,
+    fundingAprPct,
+    marketYesPrice,
+    timeHorizonFraction,
+    shocksPct = [-30, -15, -5, 0, 5, 15, 30],
+  } = params;
+
+  const entryGreeks = computeDigitalOptionGreeks({
+    spotPrice,
+    strikePrice,
+    timeRemainingSecs,
+    annualVolPct,
+    fundingAprPct,
+    marketYesPrice,
+  });
+
+  const perpHedgeBase = -netYesEquivalent * entryGreeks.deltaPerDollar;
+  const hedgeNotionalUsd = Math.abs(perpHedgeBase) * spotPrice;
+  const clampedFraction = Math.min(1, Math.max(0.02, timeHorizonFraction));
+  const effectiveTimeSecs = Math.max(60, timeRemainingSecs * clampedFraction);
+  const elapsedDays = Math.max(0, (timeRemainingSecs - effectiveTimeSecs) / 86400);
+  const dailyFundingCarryUsd = -perpHedgeBase * spotPrice * (fundingAprPct / 100 / 365);
+  const accruedFundingUsd = dailyFundingCarryUsd * elapsedDays;
+
+  const scenarios: HedgeStressScenario[] = shocksPct.map((shockPct) => {
+    const shockedSpot = spotPrice * (1 + shockPct / 100);
+    const horizonGreeks = computeDigitalOptionGreeks({
+      spotPrice: shockedSpot,
+      strikePrice,
+      timeRemainingSecs: effectiveTimeSecs,
+      annualVolPct,
+      fundingAprPct,
+      marketYesPrice,
+    });
+    const unhedgedPnlUsd = netYesEquivalent * (horizonGreeks.fairProbability - entryGreeks.fairProbability);
+    const perpPnlUsd = perpHedgeBase * (shockedSpot - spotPrice);
+    const hedgedPnlUsd = unhedgedPnlUsd + perpPnlUsd;
+    return {
+      shockPct,
+      spotPrice: shockedSpot,
+      horizonFairProb: horizonGreeks.fairProbability,
+      unhedgedPnlUsd,
+      perpPnlUsd,
+      hedgedPnlUsd,
+      accruedFundingUsd,
+      netHedgedWithCarryUsd: hedgedPnlUsd + accruedFundingUsd,
+    };
+  });
+
+  const unhedgedAllVar = calcVariance(scenarios.map((s) => s.unhedgedPnlUsd));
+  const hedgedAllVar = calcVariance(scenarios.map((s) => s.hedgedPnlUsd));
+  const fullVarianceReductionPct =
+    unhedgedAllVar > 1e-9 ? ((unhedgedAllVar - hedgedAllVar) / unhedgedAllVar) * 100 : 0;
+
+  const localScenarios = scenarios.filter((s) => Math.abs(s.shockPct) <= 15);
+  const unhedgedLocalVar = calcVariance(localScenarios.map((s) => s.unhedgedPnlUsd));
+  const hedgedLocalVar = calcVariance(localScenarios.map((s) => s.hedgedPnlUsd));
+  const localVarianceReductionPct =
+    unhedgedLocalVar > 1e-9 ? ((unhedgedLocalVar - hedgedLocalVar) / unhedgedLocalVar) * 100 : 0;
+
+  return {
+    entryFairProbability: entryGreeks.fairProbability,
+    entryDeltaPerDollar: entryGreeks.deltaPerDollar,
+    perpHedgeBase,
+    hedgeNotionalUsd,
+    effectiveTimeSecs,
+    elapsedDays,
+    dailyFundingCarryUsd,
+    accruedFundingUsd,
+    unhedgedStdDevUsd: Math.sqrt(unhedgedAllVar),
+    hedgedStdDevUsd: Math.sqrt(hedgedAllVar),
+    localVarianceReductionPct,
+    fullVarianceReductionPct,
+    scenarios,
+  };
+}
+
+export interface JudgeAuditReportInput {
+  generatedAtUtc: string;
+  cluster: "devnet";
+  programId: string;
+  usdcMint: string;
+  rpcUrl: string;
+  rpcSlot: number | null;
+  rpcLatencyMs: number | null;
+  market: {
+    name: string;
+    marketId: string;
+    marketPda: string;
+    asset: string;
+    strike: number | null;
+    priceYes: number;
+    poolValueUsd: number;
+    lEff: number;
+    estDailyLvrUsd: number;
+    remainingSecs: number;
+  };
+  oracle: {
+    medianPrice: number;
+    spreadBps: number;
+    quorumHealthy: boolean;
+    fundingAprPct: number;
+    venues: Array<{ venue: string; price: number; fundingRate8hPct?: number }>;
+  };
+  hedge: {
+    netYesEquivalent: number;
+    annualVolPct: number;
+    timeHorizonPct: number;
+    directionLabel: string;
+    recommendedPerpBase: number;
+    hedgeNotionalUsd: number;
+    stressMatrix: HedgeStressMatrix;
+  };
+  coherenceGroups: Array<{
+    name: string;
+    groupPda: string;
+    sumProbabilities: number;
+    actionable: boolean;
+    estimatedNetEdgePct: number;
+  }>;
+}
+
+export function buildJudgeAuditReportJson(input: JudgeAuditReportInput): string {
+  return JSON.stringify(
+    {
+      schema: "deltapulse.judge-audit.v1",
+      ...input,
+      explorerLinks: {
+        program: `https://explorer.solana.com/address/${input.programId}?cluster=devnet`,
+        marketPool: `https://explorer.solana.com/address/${input.market.marketPda}?cluster=devnet`,
+        usdcMint: `https://explorer.solana.com/address/${input.usdcMint}?cluster=devnet`,
+      },
+    },
+    null,
+    2,
+  );
+}
+
+export function buildJudgeAuditReportCsv(input: JudgeAuditReportInput): string {
+  const esc = (v: string | number | boolean | null) => {
+    const s = v === null ? "" : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = [
+    "generated_at_utc",
+    "program_id",
+    "market_pda",
+    "market_name",
+    "rpc_slot",
+    "rpc_latency_ms",
+    "spot_median_usd",
+    "oracle_spread_bps",
+    "net_yes_shares",
+    "horizon_tte_pct",
+    "perp_hedge_base",
+    "local_var_reduction_pct",
+    "full_var_reduction_pct",
+    "shock_pct",
+    "shocked_spot_usd",
+    "horizon_fair_prob",
+    "bare_binary_pnl_usd",
+    "perp_leg_pnl_usd",
+    "hedged_pnl_usd",
+    "accrued_funding_usd",
+    "net_hedged_with_carry_usd",
+  ];
+  const rows = input.hedge.stressMatrix.scenarios.map((s) =>
+    [
+      input.generatedAtUtc,
+      input.programId,
+      input.market.marketPda,
+      input.market.name,
+      input.rpcSlot ?? "",
+      input.rpcLatencyMs ?? "",
+      input.oracle.medianPrice.toFixed(4),
+      input.oracle.spreadBps.toFixed(2),
+      input.hedge.netYesEquivalent,
+      input.hedge.timeHorizonPct,
+      input.hedge.recommendedPerpBase.toFixed(6),
+      input.hedge.stressMatrix.localVarianceReductionPct.toFixed(2),
+      input.hedge.stressMatrix.fullVarianceReductionPct.toFixed(2),
+      s.shockPct,
+      s.spotPrice.toFixed(4),
+      s.horizonFairProb.toFixed(6),
+      s.unhedgedPnlUsd.toFixed(4),
+      s.perpPnlUsd.toFixed(4),
+      s.hedgedPnlUsd.toFixed(4),
+      s.accruedFundingUsd.toFixed(4),
+      s.netHedgedWithCarryUsd.toFixed(4),
+    ]
+      .map(esc)
+      .join(","),
+  );
+  return [header.join(","), ...rows].join("\n");
+}
+
 export { expectedDailyLvr, phiInv, poolValue, priceFromReserves };

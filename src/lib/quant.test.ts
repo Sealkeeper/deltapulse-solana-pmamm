@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzeGroupCoherence,
+  buildJudgeAuditReportCsv,
+  buildJudgeAuditReportJson,
   buildLiquidityDecayCurve,
   comparePerpVsBinaryPayoff,
   computeDigitalOptionGreeks,
+  computeHedgeStressMatrix,
   computePerpDeltaHedge,
   quoteFeeAwareSwap,
 } from "./quant";
@@ -135,5 +138,94 @@ describe("DeltaPulse quant engine", () => {
     });
     expect(cmp.binaryPnlAtTargetUsd).toBe(-100);
     expect(cmp.binaryMaxLossUsd).toBe(100);
+  });
+
+  it("computes +/-5%, +/-15%, +/-30% hedge stress matrix with positive variance reduction and time carry", () => {
+    const matrix = computeHedgeStressMatrix({
+      netYesEquivalent: 250,
+      spotPrice: 63,
+      strikePrice: 67,
+      timeRemainingSecs: 9 * 86400,
+      annualVolPct: 78,
+      fundingAprPct: 10.95,
+      marketYesPrice: 0.42,
+      timeHorizonFraction: 0.5,
+    });
+    expect(matrix.scenarios.map((s) => s.shockPct)).toEqual([-30, -15, -5, 0, 5, 15, 30]);
+    expect(matrix.elapsedDays).toBeCloseTo(4.5, 4);
+    expect(matrix.accruedFundingUsd).toBeGreaterThan(0);
+    expect(matrix.localVarianceReductionPct).toBeGreaterThan(70);
+    expect(matrix.fullVarianceReductionPct).toBeGreaterThan(40);
+    expect(matrix.hedgedStdDevUsd).toBeLessThan(matrix.unhedgedStdDevUsd);
+  });
+
+  it("serializes deterministic Judge Audit Reports in JSON and CSV formats", () => {
+    const matrix = computeHedgeStressMatrix({
+      netYesEquivalent: 250,
+      spotPrice: 63,
+      strikePrice: 67,
+      timeRemainingSecs: 9 * 86400,
+      annualVolPct: 78,
+      fundingAprPct: 10,
+      marketYesPrice: 0.42,
+      timeHorizonFraction: 1,
+    });
+    const input = {
+      generatedAtUtc: "2026-12-08T00:00:00.000Z",
+      cluster: "devnet" as const,
+      programId: "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
+      usdcMint: "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ",
+      rpcUrl: "https://api.devnet.solana.com",
+      rpcSlot: 345678901,
+      rpcLatencyMs: 210,
+      market: {
+        name: "SOL > $67 on Dec 17 20:00 UTC",
+        marketId: "166779736393754",
+        marketPda: "BeXu9LQMbwc7SrVfAJNZzdGsfRD3WeSzs6v4nVD5NhwE",
+        asset: "SOL",
+        strike: 67,
+        priceYes: 0.42,
+        poolValueUsd: 500,
+        lEff: 1000000,
+        estDailyLvrUsd: 2.5,
+        remainingSecs: 9 * 86400,
+      },
+      oracle: {
+        medianPrice: 63,
+        spreadBps: 8.5,
+        quorumHealthy: true,
+        fundingAprPct: 10,
+        venues: [{ venue: "Hyperliquid Perp", price: 63, fundingRate8hPct: 0.0091 }],
+      },
+      hedge: {
+        netYesEquivalent: 250,
+        annualVolPct: 78,
+        timeHorizonPct: 100,
+        directionLabel: "SHORT PERP",
+        recommendedPerpBase: -matrix.perpHedgeBase,
+        hedgeNotionalUsd: matrix.hedgeNotionalUsd,
+        stressMatrix: matrix,
+      },
+      coherenceGroups: [
+        {
+          name: "SOL Price Band Dec 19",
+          groupPda: "GYHUREXPUe4qc1wsXQxsHQrhrUv2fw4bDMjxXEKkDrH3",
+          sumProbabilities: 1.08,
+          actionable: true,
+          estimatedNetEdgePct: 6.0,
+        },
+      ],
+    };
+    const jsonStr = buildJudgeAuditReportJson(input);
+    const parsed = JSON.parse(jsonStr);
+    expect(parsed.schema).toBe("deltapulse.judge-audit.v1");
+    expect(parsed.explorerLinks.marketPool).toContain("BeXu9LQMbwc7SrVfAJNZzdGsfRD3WeSzs6v4nVD5NhwE");
+    expect(parsed.hedge.stressMatrix.scenarios).toHaveLength(7);
+
+    const csvStr = buildJudgeAuditReportCsv(input);
+    const lines = csvStr.trim().split("\n");
+    expect(lines).toHaveLength(8); // 1 header + 7 shock rows
+    expect(lines[0]).toContain("local_var_reduction_pct");
+    expect(lines[1]).toContain("-30");
   });
 });

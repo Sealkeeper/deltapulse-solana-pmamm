@@ -5,7 +5,6 @@ import {
   DEVNET,
   type Balances,
   createBurnerClient,
-  ensureFunded,
   exportBurner,
   fundBurner,
   getBalances,
@@ -36,19 +35,23 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
   useEffect(() => {
     if (!keypair) return;
     let cancelled = false;
-    setStatus("funding");
-    ensureFunded(connection, keypair.publicKey).then(({ balances: bal, fund }) => {
-      if (cancelled) return;
-      setBalances(bal);
-      const canTradeOnChain = bal.sol >= 0.002 && bal.usdc >= 1;
-      if (canTradeOnChain) {
-        setFaucetNote(fund?.funded ? `Auto-funded +${fund.usdc} mUSDC & +${fund.sol} SOL` : null);
-        setStatus("ready");
-      } else {
-        setFaucetNote(fund && !fund.funded ? fund.reason : "Wallet awaiting Devnet faucet top-up");
-        setStatus("faucet_cooldown");
-      }
-    });
+    setStatus("loading");
+    getBalances(connection, keypair.publicKey)
+      .then((bal) => {
+        if (cancelled) return;
+        setBalances(bal);
+        const canTradeOnChain = bal.sol >= 0.002 && bal.usdc >= 1;
+        if (canTradeOnChain) {
+          setFaucetNote(null);
+          setStatus("ready");
+        } else {
+          setFaucetNote("Click Fund Devnet to request test SOL + mUSDC, or run curve-exact dry-run");
+          setStatus("faucet_cooldown");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStatus("faucet_cooldown");
+      });
     return () => {
       cancelled = true;
     };

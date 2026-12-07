@@ -6,9 +6,13 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Coins,
+  Copy,
   ExternalLink,
+  FileJson,
+  FileSpreadsheet,
   KeyRound,
   Layers,
+  Radio,
   RefreshCw,
   Scale,
   ShieldCheck,
@@ -17,6 +21,7 @@ import {
   Terminal,
   TrendingUp,
   Wallet,
+  X,
   Zap,
 } from "lucide-react";
 import { DEVNET } from "./lib/burner";
@@ -30,13 +35,35 @@ import {
 } from "./lib/pmAmmReader";
 import {
   analyzeGroupCoherence,
+  buildJudgeAuditReportCsv,
+  buildJudgeAuditReportJson,
   buildLiquidityDecayCurve,
   comparePerpVsBinaryPayoff,
   computeDigitalOptionGreeks,
+  computeHedgeStressMatrix,
   computePerpDeltaHedge,
   quoteFeeAwareSwap,
+  type JudgeAuditReportInput,
 } from "./lib/quant";
-import { LiquidityDecayChart, PerpHedgeShockChart } from "./components/Charts";
+import { HedgeStressTestChart, LiquidityDecayChart, PerpHedgeShockChart } from "./components/Charts";
+
+const BUILDER_AUTHORITY = "5vgRnn2vGHMVXcUZ8kyFv226NAi4fDPYL55exNF7Aeyw";
+
+function solanaExplorerAddressUrl(addr: string): string {
+  return `https://explorer.solana.com/address/${addr}?cluster=devnet`;
+}
+
+function triggerDownload(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 type TabId = "trade" | "hedge" | "coherence" | "oracle";
 
@@ -86,11 +113,19 @@ export default function App() {
   // Perp Delta-Hedge controls
   const [hedgePositionYes, setHedgePositionYes] = useState<number>(250);
   const [volOverridePct, setVolOverridePct] = useState<number>(78);
+  const [hedgeHorizonPct, setHedgeHorizonPct] = useState<number>(100);
   const [shieldLeverage, setShieldLeverage] = useState<number>(10);
   const [shieldWickPct, setShieldWickPct] = useState<number>(9.5);
 
   // Coherence arb size
   const [arbSizeUsdc, setArbSizeUsdc] = useState<number>(15);
+
+  // On-Chain Verifiability Drawer & RPC Health
+  const [verifyDrawerOpen, setVerifyDrawerOpen] = useState(false);
+  const [rpcSlot, setRpcSlot] = useState<number | null>(null);
+  const [rpcLatencyMs, setRpcLatencyMs] = useState<number | null>(null);
+  const [rpcProbing, setRpcProbing] = useState(false);
+  const [copiedAddr, setCopiedAddr] = useState<string | null>(null);
 
   // Key management modal
   const [walletDrawerOpen, setWalletDrawerOpen] = useState(false);
@@ -98,13 +133,33 @@ export default function App() {
   const [importError, setImportError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
 
+  const probeRpcHealth = useCallback(async () => {
+    setRpcProbing(true);
+    const t0 = performance.now();
+    try {
+      const slot = await burner.connection.getSlot("confirmed");
+      setRpcSlot(slot);
+      setRpcLatencyMs(Math.round(performance.now() - t0));
+    } catch {
+      setRpcLatencyMs(null);
+    } finally {
+      setRpcProbing(false);
+    }
+  }, [burner.connection]);
+
   const syncAll = useCallback(async () => {
     setSyncing(true);
     try {
-      const [devnetData, feeds] = await Promise.all([
+      const t0 = performance.now();
+      const [devnetData, feeds, slot] = await Promise.all([
         fetchCuratedLiveDevnetState(burner.connection),
         fetchAllPerpFeeds(),
+        burner.connection.getSlot("confirmed").catch(() => null),
       ]);
+      if (typeof slot === "number") {
+        setRpcSlot(slot);
+        setRpcLatencyMs(Math.round(performance.now() - t0));
+      }
       if (devnetData.markets.length > 0) {
         setMarkets(devnetData.markets);
         setSelectedPda((prev) => prev ?? devnetData.markets[0].marketPda);
@@ -169,6 +224,99 @@ export default function App() {
       marketYesPrice: selectedMarket.priceYes,
     });
   }, [selectedMarket, activeFeed, hedgePositionYes, volOverridePct]);
+
+  const stressMatrix = useMemo(() => {
+    if (!selectedMarket || !activeFeed || !selectedMarket.inferredStrike) return null;
+    return computeHedgeStressMatrix({
+      netYesEquivalent: hedgePositionYes,
+      spotPrice: activeFeed.medianPrice,
+      strikePrice: selectedMarket.inferredStrike,
+      timeRemainingSecs: selectedMarket.remainingSecs,
+      annualVolPct: volOverridePct,
+      fundingAprPct: activeFeed.fundingAprPct,
+      marketYesPrice: selectedMarket.priceYes,
+      timeHorizonFraction: hedgeHorizonPct / 100,
+    });
+  }, [selectedMarket, activeFeed, hedgePositionYes, volOverridePct, hedgeHorizonPct]);
+
+  const buildAuditPayload = useCallback((): JudgeAuditReportInput | null => {
+    if (!selectedMarket || !activeFeed || !activeHedgePlan || !stressMatrix) return null;
+    return {
+      generatedAtUtc: new Date().toISOString(),
+      cluster: "devnet",
+      programId: DEVNET.programId.toBase58(),
+      usdcMint: DEVNET.usdcMint.toBase58(),
+      rpcUrl: DEVNET.rpc,
+      rpcSlot,
+      rpcLatencyMs,
+      market: {
+        name: selectedMarket.name,
+        marketId: selectedMarket.marketId,
+        marketPda: selectedMarket.marketPda,
+        asset: selectedMarket.inferredAsset,
+        strike: selectedMarket.inferredStrike,
+        priceYes: selectedMarket.priceYes,
+        poolValueUsd: selectedMarket.poolValueUsd,
+        lEff: selectedMarket.lEff,
+        estDailyLvrUsd: selectedMarket.estDailyLvrUsd,
+        remainingSecs: selectedMarket.remainingSecs,
+      },
+      oracle: {
+        medianPrice: activeFeed.medianPrice,
+        spreadBps: activeFeed.spreadBps,
+        quorumHealthy: activeFeed.quorumHealthy,
+        fundingAprPct: activeFeed.fundingAprPct,
+        venues: activeFeed.venues.map((v) => ({
+          venue: v.venue,
+          price: v.price,
+          fundingRate8hPct: v.fundingRate8hPct,
+        })),
+      },
+      hedge: {
+        netYesEquivalent: hedgePositionYes,
+        annualVolPct: volOverridePct,
+        timeHorizonPct: hedgeHorizonPct,
+        directionLabel: activeHedgePlan.directionLabel,
+        recommendedPerpBase: activeHedgePlan.recommendedPerpBase,
+        hedgeNotionalUsd: activeHedgePlan.hedgeNotionalUsd,
+        stressMatrix,
+      },
+      coherenceGroups: groups.map((g) => {
+        const res = analyzeGroupCoherence(
+          g.legs.map((l, idx) => ({
+            legIndex: idx,
+            name: l.name,
+            marketId: l.marketId,
+            marketPda: l.marketPda,
+            price: l.priceYes,
+            reserveYes: l.reserveYes,
+            reserveNo: l.reserveNo,
+            lEff: l.lEff,
+          })),
+          arbSizeUsdc,
+        );
+        return {
+          name: g.name,
+          groupPda: g.groupPda,
+          sumProbabilities: res?.sumProbabilities ?? 1,
+          actionable: Boolean(res?.actionable),
+          estimatedNetEdgePct: res?.estimatedNetEdgePct ?? 0,
+        };
+      }),
+    };
+  }, [
+    selectedMarket,
+    activeFeed,
+    activeHedgePlan,
+    stressMatrix,
+    rpcSlot,
+    rpcLatencyMs,
+    hedgePositionYes,
+    volOverridePct,
+    hedgeHorizonPct,
+    groups,
+    arbSizeUsdc,
+  ]);
 
   const liqComparison = useMemo(() => {
     if (!selectedMarket || !activeFeed || !selectedMarket.inferredStrike) return null;
@@ -430,7 +578,26 @@ export default function App() {
                 );
               })}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setVerifyDrawerOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition cursor-pointer font-mono ${
+                verifyDrawerOpen
+                  ? "bg-sky-500/20 text-sky-200 border-sky-400/50"
+                  : "bg-slate-900/90 hover:bg-slate-800 text-slate-300 border-slate-700/80"
+              }`}
+              title="Open On-Chain Verifiability Drawer"
+            >
+              <Radio className={`w-3 h-3 ${rpcSlot ? "text-emerald-400" : "text-amber-400"}`} />
+              <span>{rpcSlot ? `Slot #${rpcSlot.toLocaleString("en-US")}` : "RPC Probing"}</span>
+              {rpcLatencyMs !== null && (
+                <span className={rpcLatencyMs < 1500 ? "text-emerald-400" : "text-amber-300"}>
+                  · {rpcLatencyMs}ms
+                </span>
+              )}
+              <span className="text-sky-300 ml-0.5">Verify</span>
+            </button>
             <button
               onClick={syncAll}
               disabled={syncing}
@@ -497,7 +664,7 @@ export default function App() {
                   onClick={burner.retryFaucet}
                   className="ml-1 px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-medium cursor-pointer"
                 >
-                  Retry Faucet
+                  Fund Devnet
                 </button>
               )}
               <button
@@ -611,6 +778,136 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* On-Chain Verifiability Drawer */}
+      {verifyDrawerOpen && (
+        <section
+          aria-label="On-Chain Verifiability Drawer"
+          className="border-b border-sky-500/30 bg-[#091224]"
+        >
+          <div className="max-w-7xl mx-auto px-4 py-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-sky-400" />
+                <span className="font-bold text-white">
+                  On-Chain Verifiability Drawer — Solana Devnet pm-AMM Proofs
+                </span>
+                <span className="px-2 py-0.5 rounded-full font-mono text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  {rpcSlot ? `Slot #${rpcSlot.toLocaleString("en-US")}` : "Connecting…"}
+                  {rpcLatencyMs !== null ? ` · ${rpcLatencyMs}ms` : ""}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={probeRpcHealth}
+                  disabled={rpcProbing}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 font-mono cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${rpcProbing ? "animate-spin" : ""}`} />
+                  {rpcProbing ? "Pinging…" : "Ping Devnet RPC"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVerifyDrawerOpen(false)}
+                  className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                  aria-label="Close On-Chain Verifiability Drawer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {[
+                { label: "pm-AMM Program ID", addr: DEVNET.programId.toBase58() },
+                { label: "Collateral Mint (mUSDC)", addr: DEVNET.usdcMint.toBase58() },
+                {
+                  label: selectedMarket ? `Selected Pool (${selectedMarket.inferredAsset})` : "Selected Pool PDA",
+                  addr: selectedMarket?.marketPda ?? "Loading…",
+                },
+                { label: "Builder Authority", addr: BUILDER_AUTHORITY },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-xl bg-[#060b16] border border-slate-800 p-2.5 space-y-1.5"
+                >
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">{item.label}</div>
+                  <div className="font-mono text-[11px] text-slate-100 truncate">{item.addr}</div>
+                  {item.addr !== "Loading…" && (
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+                      <a
+                        href={solanaExplorerAddressUrl(item.addr)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-sky-300 hover:text-sky-200 inline-flex items-center gap-0.5"
+                      >
+                        Solana Explorer <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                      <a
+                        href={solscanAccountUrl(item.addr, "devnet")}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-0.5"
+                      >
+                        Solscan <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(item.addr);
+                          setCopiedAddr(item.addr);
+                          setTimeout(() => setCopiedAddr(null), 1500);
+                        }}
+                        className="text-slate-400 hover:text-white inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Copy className="w-2.5 h-2.5" />
+                        {copiedAddr === item.addr ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {markets.length > 0 && (
+              <div className="rounded-xl bg-[#060b16] border border-slate-800 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <span className="font-semibold text-slate-200">
+                    All Tracked Devnet Binary Pools ({markets.length}) &amp; GroupMarkets ({groups.length})
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    RPC: {DEVNET.rpc} · Commitment: confirmed
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-44 overflow-y-auto pr-1">
+                  {markets.map((m) => (
+                    <div
+                      key={m.marketPda}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-200 truncate">{m.name}</div>
+                        <div className="font-mono text-[10px] text-slate-500">
+                          {m.marketPda.slice(0, 6)}…{m.marketPda.slice(-4)} · {(m.priceYes * 100).toFixed(1)}%
+                        </div>
+                      </div>
+                      <a
+                        href={solanaExplorerAddressUrl(m.marketPda)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shrink-0 px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 font-mono text-[10px] inline-flex items-center gap-0.5"
+                      >
+                        Explorer <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
       {/* KPI Overview Strip */}
@@ -1156,6 +1453,186 @@ export default function App() {
                 </p>
                 <PerpHedgeShockChart plan={activeHedgePlan} asset={selectedMarket.inferredAsset} />
               </div>
+
+              {/* Interactive Hedge Stress-Test Simulator (+/-5% / +/-15% / +/-30% + Time Decay) & Judge Export */}
+              {stressMatrix && (
+                <div className="rounded-2xl bg-[#0c1322] border border-emerald-500/30 p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-[11px] font-mono uppercase tracking-wider text-emerald-300">
+                        Interactive Hedge Stress-Test Simulator
+                      </div>
+                      <h3 className="text-sm font-bold text-white mt-0.5">
+                        Bare Binary Token vs. DeltaPulse Perp Hedge (Spot ±5% / ±15% / ±30% &amp; Time Decay)
+                      </h3>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const payload = buildAuditPayload();
+                          if (!payload) return;
+                          triggerDownload(
+                            `deltapulse-judge-audit-${selectedMarket.inferredAsset.toLowerCase()}.json`,
+                            buildJudgeAuditReportJson(payload),
+                            "application/json",
+                          );
+                          setTxStatusMsg("Exported verifiable Judge Audit Report (JSON) with live Devnet slot & stress matrix.");
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-xs font-mono cursor-pointer"
+                      >
+                        <FileJson className="w-3.5 h-3.5" />
+                        Export Audit JSON
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const payload = buildAuditPayload();
+                          if (!payload) return;
+                          triggerDownload(
+                            `deltapulse-stress-matrix-${selectedMarket.inferredAsset.toLowerCase()}.csv`,
+                            buildJudgeAuditReportCsv(payload),
+                            "text/csv;charset=utf-8",
+                          );
+                          setTxStatusMsg("Exported Stress-Test P&L & Variance Reduction Matrix (CSV).");
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 text-xs font-mono cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        Export Stress CSV
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Time-to-Expiry Horizon Slider + Quick Presets */}
+                  <div className="rounded-xl bg-slate-900/75 border border-slate-800 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-300">
+                        Evaluation Horizon (Time Remaining to Settlement)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          { label: "Now (100%)", val: 100 },
+                          { label: "Mid-Life (50%)", val: 50 },
+                          { label: "Near Expiry (15%)", val: 15 },
+                          { label: "Final Stretch (5%)", val: 5 },
+                        ].map((p) => (
+                          <button
+                            key={p.val}
+                            type="button"
+                            onClick={() => setHedgeHorizonPct(p.val)}
+                            className={`px-2 py-0.5 rounded font-mono text-[11px] cursor-pointer ${
+                              hedgeHorizonPct === p.val
+                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                : "bg-slate-800 text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={100}
+                      step={1}
+                      value={hedgeHorizonPct}
+                      onChange={(e) => setHedgeHorizonPct(Number(e.target.value))}
+                      className="w-full accent-emerald-400"
+                    />
+                    <div className="flex flex-wrap justify-between text-[11px] font-mono text-slate-400">
+                      <span>Remaining TTE: {fmtHours(stressMatrix.effectiveTimeSecs)}</span>
+                      <span>Elapsed: {stressMatrix.elapsedDays.toFixed(1)}d</span>
+                      <span>
+                        Accrued Carry:{" "}
+                        <span className={stressMatrix.accruedFundingUsd >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                          {stressMatrix.accruedFundingUsd >= 0 ? "+" : "-"}$
+                          {Math.abs(stressMatrix.accruedFundingUsd).toFixed(2)}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Variance Reduction KPI Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5">
+                      <div className="text-[10px] text-emerald-300 uppercase">Local Var Reduction (±15%)</div>
+                      <div className="text-base font-bold font-mono text-emerald-300 mt-0.5">
+                        {stressMatrix.localVarianceReductionPct.toFixed(1)}%
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 p-2.5">
+                      <div className="text-[10px] text-sky-300 uppercase">Full Var Reduction (±30%)</div>
+                      <div className="text-base font-bold font-mono text-sky-300 mt-0.5">
+                        {stressMatrix.fullVarianceReductionPct.toFixed(1)}%
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-900 border border-slate-800 p-2.5">
+                      <div className="text-[10px] text-slate-400 uppercase">Bare Binary σ(P&amp;L)</div>
+                      <div className="text-base font-bold font-mono text-rose-300 mt-0.5">
+                        ${stressMatrix.unhedgedStdDevUsd.toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-900 border border-slate-800 p-2.5">
+                      <div className="text-[10px] text-slate-400 uppercase">Hedged Portfolio σ(P&amp;L)</div>
+                      <div className="text-base font-bold font-mono text-emerald-300 mt-0.5">
+                        ${stressMatrix.hedgedStdDevUsd.toFixed(2)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <HedgeStressTestChart matrix={stressMatrix} asset={selectedMarket.inferredAsset} />
+
+                  {/* Scenario Matrix Table */}
+                  <div className="overflow-x-auto rounded-xl border border-slate-800">
+                    <table className="w-full text-left text-[11px] font-mono">
+                      <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                        <tr>
+                          <th className="py-2 px-2.5">Spot Shock</th>
+                          <th className="py-2 px-2.5 text-right">{selectedMarket.inferredAsset} Spot</th>
+                          <th className="py-2 px-2.5 text-right">Bare Binary</th>
+                          <th className="py-2 px-2.5 text-right">Perp Leg</th>
+                          <th className="py-2 px-2.5 text-right">Hedged Net</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {stressMatrix.scenarios.map((s) => (
+                          <tr key={s.shockPct} className={s.shockPct === 0 ? "bg-slate-900/50" : ""}>
+                            <td className="py-1.5 px-2.5 text-slate-200">
+                              {s.shockPct > 0 ? `+${s.shockPct}%` : `${s.shockPct}%`}
+                            </td>
+                            <td className="py-1.5 px-2.5 text-right text-slate-300">
+                              ${s.spotPrice >= 1000 ? s.spotPrice.toFixed(0) : s.spotPrice.toFixed(2)}
+                            </td>
+                            <td
+                              className={`py-1.5 px-2.5 text-right ${
+                                s.unhedgedPnlUsd >= 0 ? "text-emerald-300" : "text-rose-300"
+                              }`}
+                            >
+                              {s.unhedgedPnlUsd >= 0 ? "+" : "-"}${Math.abs(s.unhedgedPnlUsd).toFixed(2)}
+                            </td>
+                            <td
+                              className={`py-1.5 px-2.5 text-right ${
+                                s.perpPnlUsd >= 0 ? "text-sky-300" : "text-slate-400"
+                              }`}
+                            >
+                              {s.perpPnlUsd >= 0 ? "+" : "-"}${Math.abs(s.perpPnlUsd).toFixed(2)}
+                            </td>
+                            <td
+                              className={`py-1.5 px-2.5 text-right font-bold ${
+                                s.netHedgedWithCarryUsd >= 0 ? "text-emerald-400" : "text-amber-300"
+                              }`}
+                            >
+                              {s.netHedgedWithCarryUsd >= 0 ? "+" : "-"}${Math.abs(s.netHedgedWithCarryUsd).toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               {/* Perp Liquidation Shield vs pm-AMM Non-Liquidatable Binary Comparison */}
               {liqComparison && (
