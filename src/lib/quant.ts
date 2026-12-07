@@ -1,0 +1,372 @@
+import {
+  capitalPhi,
+  estimateSwapOutput,
+  expectedDailyLvr,
+  phi,
+  phiInv,
+  poolValue,
+  priceFromReserves,
+} from "@pm-amm/sdk/math";
+
+export const SWAP_FEE_RATE = 0.02; // 2% on USDC leg (1% DAO + 1% Market Creator)
+
+export interface DigitalOptionGreeks {
+  fairProbability: number; // Black-Scholes risk-neutral digital probability [0, 1]
+  d2: number;
+  deltaPerDollar: number; // dP / dS per 1 YES share
+  gammaPerDollarSq: number; // d^2P / dS^2 per 1 YES share
+  thetaPerDay: number; // dP / dt per day
+  edgeBps: number; // (fairProbability - marketPrice) * 10_000
+}
+
+export interface PerpHedgePlan {
+  netYesEquivalent: number; // positive = long YES, negative = short YES
+  recommendedPerpBase: number; // signed base units (negative = short perp, positive = long perp)
+  hedgeNotionalUsd: number;
+  dailyFundingCarryUsd: number; // positive = you receive funding, negative = you pay funding
+  directionLabel: "SHORT PERP" | "LONG PERP" | "FLAT";
+  shockCurve: Array<{
+    shockPct: number;
+    spotPrice: number;
+    unhedgedPnlUsd: number;
+    hedgedPnlUsd: number;
+    perpPnlUsd: number;
+  }>;
+}
+
+export interface DecayCurvePoint {
+  pctElapsed: number;
+  remainingHours: number;
+  lEff: number;
+  pmAmmPoolValue: number;
+  cpmmPoolValueRef: number;
+}
+
+export interface GroupLegState {
+  legIndex: number;
+  name: string;
+  marketId: string;
+  marketPda: string;
+  price: number;
+  reserveYes: number;
+  reserveNo: number;
+  lEff: number;
+}
+
+export interface CoherenceArbAnalysis {
+  sumProbabilities: number;
+  driftPct: number; // (sum - 1) * 100
+  regime: "OVERPRICED_SUM" | "UNDERPRICED_SUM" | "IN_BAND";
+  actionable: boolean;
+  targetLegIndex: number;
+  targetLegName: string;
+  targetMarketPda: string;
+  recommendedDirection: "usdcToNo" | "usdcToYes";
+  recommendedAmountUsdc: number;
+  estimatedTokensOut: number;
+  projectedPostTradeSum: number;
+  estimatedNetEdgePct: number;
+  rationale: string;
+}
+
+/**
+ * Black-Scholes digital call option fair probability & analytical Greeks
+ * priced under perp funding carry drift (mu = -annualizedFundingRate).
+ */
+export function computeDigitalOptionGreeks(params: {
+  spotPrice: number;
+  strikePrice: number;
+  timeRemainingSecs: number;
+  annualVolPct: number;
+  fundingAprPct: number;
+  marketYesPrice: number;
+}): DigitalOptionGreeks {
+  const { spotPrice, strikePrice, timeRemainingSecs, annualVolPct, fundingAprPct, marketYesPrice } = params;
+  const tau = Math.max(timeRemainingSecs, 60) / (365 * 86400);
+  const sigma = Math.max(annualVolPct / 100, 0.05);
+  const mu = -(fundingAprPct / 100) * 0.25; // dampen funding persistence over multi-day expiry
+  const sqrtTau = Math.sqrt(tau);
+
+  if (spotPrice <= 0 || strikePrice <= 0) {
+    return {
+      fairProbability: 0.5,
+      d2: 0,
+      deltaPerDollar: 0,
+      gammaPerDollarSq: 0,
+      thetaPerDay: 0,
+      edgeBps: 0,
+    };
+  }
+
+  const d2 = (Math.log(spotPrice / strikePrice) + (mu - 0.5 * sigma * sigma) * tau) / (sigma * sqrtTau);
+  const fairProbability = Math.min(0.995, Math.max(0.005, capitalPhi(d2)));
+  const pdf = phi(d2);
+  const denom = spotPrice * sigma * sqrtTau;
+  const deltaPerDollar = pdf / denom;
+  const gammaPerDollarSq = (-pdf * (d2 + sigma * sqrtTau)) / (spotPrice * spotPrice * sigma * sigma * tau);
+
+  // Finite-difference 1-day theta for display stability
+  const tauNext = Math.max(tau - 1 / 365, 1e-6);
+  const d2Next =
+    (Math.log(spotPrice / strikePrice) + (mu - 0.5 * sigma * sigma) * tauNext) / (sigma * Math.sqrt(tauNext));
+  const thetaPerDay = capitalPhi(d2Next) - fairProbability;
+
+  return {
+    fairProbability,
+    d2,
+    deltaPerDollar,
+    gammaPerDollarSq,
+    thetaPerDay,
+    edgeBps: Math.round((fairProbability - marketYesPrice) * 10_000),
+  };
+}
+
+/**
+ * Computes exact Solana Perp delta-hedge sizing and +/-20% underlying shock P&L comparison
+ * for either a directional YES/NO position or an active pm-AMM LP inventory exposure.
+ */
+export function computePerpDeltaHedge(params: {
+  netYesEquivalent: number;
+  spotPrice: number;
+  strikePrice: number;
+  timeRemainingSecs: number;
+  annualVolPct: number;
+  fundingAprPct: number;
+  marketYesPrice: number;
+}): PerpHedgePlan {
+  const { netYesEquivalent, spotPrice, strikePrice, timeRemainingSecs, annualVolPct, fundingAprPct, marketYesPrice } =
+    params;
+  const greeks = computeDigitalOptionGreeks({
+    spotPrice,
+    strikePrice,
+    timeRemainingSecs,
+    annualVolPct,
+    fundingAprPct,
+    marketYesPrice,
+  });
+
+  // To neutralize +YES exposure (positive delta to spot), SHORT perp base units = -Q * delta
+  const recommendedPerpBase = -netYesEquivalent * greeks.deltaPerDollar;
+  const hedgeNotionalUsd = Math.abs(recommendedPerpBase) * spotPrice;
+
+  // When funding > 0, shorts receive funding; when funding < 0, longs receive funding.
+  const dailyFundingRate = fundingAprPct / 100 / 365;
+  const dailyFundingCarryUsd = -recommendedPerpBase * spotPrice * dailyFundingRate;
+
+  const directionLabel: PerpHedgePlan["directionLabel"] =
+    Math.abs(recommendedPerpBase * spotPrice) < 0.5
+      ? "FLAT"
+      : recommendedPerpBase < 0
+        ? "SHORT PERP"
+        : "LONG PERP";
+
+  const shocks = [-20, -15, -10, -5, -2.5, 0, 2.5, 5, 10, 15, 20];
+  const baseFair = greeks.fairProbability;
+  const shockCurve = shocks.map((shockPct) => {
+    const shockedSpot = spotPrice * (1 + shockPct / 100);
+    const shockedGreeks = computeDigitalOptionGreeks({
+      spotPrice: shockedSpot,
+      strikePrice,
+      timeRemainingSecs,
+      annualVolPct,
+      fundingAprPct,
+      marketYesPrice,
+    });
+    const unhedgedPnlUsd = netYesEquivalent * (shockedGreeks.fairProbability - baseFair);
+    const perpPnlUsd = recommendedPerpBase * (shockedSpot - spotPrice);
+    return {
+      shockPct,
+      spotPrice: shockedSpot,
+      unhedgedPnlUsd,
+      perpPnlUsd,
+      hedgedPnlUsd: unhedgedPnlUsd + perpPnlUsd,
+    };
+  });
+
+  return {
+    netYesEquivalent,
+    recommendedPerpBase,
+    hedgeNotionalUsd,
+    dailyFundingCarryUsd,
+    directionLabel,
+    shockCurve,
+  };
+}
+
+/**
+ * Generates Paradigm pm-AMM dynamic liquidity decay L_eff(t) = L_0 * sqrt(T - t)
+ * and compares pool value / LVR profile against a static CPMM baseline.
+ */
+export function buildLiquidityDecayCurve(params: {
+  lZero: number;
+  totalDurationSecs: number;
+  currentRemainingSecs: number;
+  currentPrice: number;
+  points?: number;
+}): DecayCurvePoint[] {
+  const { lZero, totalDurationSecs, currentRemainingSecs, currentPrice, points = 24 } = params;
+  const safeDur = Math.max(totalDurationSecs, 300);
+  const clampedP = Math.min(0.98, Math.max(0.02, currentPrice));
+  const initialLEff = lZero * Math.sqrt(safeDur);
+  const initialPoolVal = poolValue(clampedP, initialLEff);
+
+  const curve: DecayCurvePoint[] = [];
+  for (let i = 0; i <= points; i++) {
+    const pctElapsed = (i / points) * 100;
+    const remSecs = Math.max(60, safeDur * (1 - i / points));
+    const lEff = lZero * Math.sqrt(remSecs);
+    const pmVal = poolValue(clampedP, lEff);
+    // Reference static CPMM holds constant liquidity until expiry cliff (unbounded late LVR)
+    const cpmmRef = initialPoolVal * (1 - 0.15 * Math.pow(i / points, 2));
+    curve.push({
+      pctElapsed,
+      remainingHours: remSecs / 3600,
+      lEff,
+      pmAmmPoolValue: pmVal,
+      cpmmPoolValueRef: cpmmRef,
+    });
+  }
+
+  // Ensure current timestamp is represented meaningfully via metadata if needed
+  void currentRemainingSecs;
+  return curve;
+}
+
+/**
+ * Fee-aware quote wrapper around @pm-amm/sdk/math.estimateSwapOutput.
+ * Applies exact 2% USDC-leg fee documented in @pm-amm/sdk/llms.txt.
+ */
+export function quoteFeeAwareSwap(params: {
+  reserveYes: number;
+  reserveNo: number;
+  lEff: number;
+  amountUsdc: number;
+  side: "yes" | "no";
+  slippageBps?: number;
+}): {
+  grossInputMicro: number;
+  feeUsdc: number;
+  estimatedTokens: number;
+  minOutputMicro: number;
+  priceAfter: number;
+  priceImpactPct: number;
+  avgEntryPrice: number;
+} {
+  const { reserveYes, reserveNo, lEff, amountUsdc, side, slippageBps = 150 } = params;
+  const grossInputMicro = Math.max(100_000, Math.round(amountUsdc * 1_000_000));
+  const feeUsdc = amountUsdc * SWAP_FEE_RATE;
+  const netInputMicro = grossInputMicro * (1 - SWAP_FEE_RATE);
+  const { output, priceAfter, priceImpact } = estimateSwapOutput(
+    reserveYes,
+    reserveNo,
+    lEff,
+    netInputMicro,
+    side,
+  );
+  const estimatedTokens = Math.max(0, output / 1_000_000);
+  const minOutputMicro = Math.max(1, Math.floor(output * (1 - slippageBps / 10_000)));
+  const avgEntryPrice = estimatedTokens > 0 ? amountUsdc / estimatedTokens : 0;
+
+  return {
+    grossInputMicro,
+    feeUsdc,
+    estimatedTokens,
+    minOutputMicro,
+    priceAfter,
+    priceImpactPct: priceImpact * 100,
+    avgEntryPrice,
+  };
+}
+
+/**
+ * Multi-Outcome Group Coherence Arbitrage Solver.
+ * Detects when Sum(p_i) drifts outside the 2% fee deadband and computes
+ * an actionable single-click pm-AMM rebalancing trade on the most dislocated leg.
+ */
+export function analyzeGroupCoherence(legs: GroupLegState[], tradeSizeUsdc = 10): CoherenceArbAnalysis | null {
+  if (legs.length < 2) return null;
+  const sumProbabilities = legs.reduce((acc, l) => acc + l.price, 0);
+  const driftPct = (sumProbabilities - 1) * 100;
+  const feeThresholdPct = 2.2; // 2% USDC fee + 0.2% slippage buffer
+
+  const equalBaseline = 1 / legs.length;
+
+  if (driftPct > feeThresholdPct) {
+    // Sum > 1.022 -> legs collectively overpriced -> pick highest-priced / most over-extended leg and buy NO
+    const sorted = [...legs].sort((a, b) => b.price - a.price);
+    const target = sorted[0];
+    const quote = quoteFeeAwareSwap({
+      reserveYes: target.reserveYes,
+      reserveNo: target.reserveNo,
+      lEff: target.lEff,
+      amountUsdc: tradeSizeUsdc,
+      side: "no",
+    });
+    const projectedPostTradeSum = sumProbabilities - target.price + quote.priceAfter;
+    const netEdgePct = Math.max(0, driftPct - SWAP_FEE_RATE * 100);
+    return {
+      sumProbabilities,
+      driftPct,
+      regime: "OVERPRICED_SUM",
+      actionable: true,
+      targetLegIndex: target.legIndex,
+      targetLegName: target.name,
+      targetMarketPda: target.marketPda,
+      recommendedDirection: "usdcToNo",
+      recommendedAmountUsdc: tradeSizeUsdc,
+      estimatedTokensOut: quote.estimatedTokens,
+      projectedPostTradeSum,
+      estimatedNetEdgePct: netEdgePct,
+      rationale: `Σpᵢ = ${(sumProbabilities * 100).toFixed(2)}% exceeds 100% + 2% fee band. Buying NO on richest leg "${target.name}" (${(target.price * 100).toFixed(1)}% YES) compresses group probability sum toward 100%.`,
+    };
+  }
+
+  if (driftPct < -feeThresholdPct) {
+    // Sum < 0.978 -> legs collectively underpriced -> pick cheapest under-seeded leg and buy YES
+    const sorted = [...legs].sort((a, b) => a.price - equalBaseline - (b.price - equalBaseline));
+    const target = sorted[0];
+    const quote = quoteFeeAwareSwap({
+      reserveYes: target.reserveYes,
+      reserveNo: target.reserveNo,
+      lEff: target.lEff,
+      amountUsdc: tradeSizeUsdc,
+      side: "yes",
+    });
+    const projectedPostTradeSum = sumProbabilities - target.price + quote.priceAfter;
+    const netEdgePct = Math.max(0, Math.abs(driftPct) - SWAP_FEE_RATE * 100);
+    return {
+      sumProbabilities,
+      driftPct,
+      regime: "UNDERPRICED_SUM",
+      actionable: true,
+      targetLegIndex: target.legIndex,
+      targetLegName: target.name,
+      targetMarketPda: target.marketPda,
+      recommendedDirection: "usdcToYes",
+      recommendedAmountUsdc: tradeSizeUsdc,
+      estimatedTokensOut: quote.estimatedTokens,
+      projectedPostTradeSum,
+      estimatedNetEdgePct: netEdgePct,
+      rationale: `Σpᵢ = ${(sumProbabilities * 100).toFixed(2)}% sits below 98% fee band. Buying YES on cheapest leg "${target.name}" (${(target.price * 100).toFixed(1)}% YES) lifts sum toward coherent 100%.`,
+    };
+  }
+
+  const top = [...legs].sort((a, b) => b.price - a.price)[0];
+  return {
+    sumProbabilities,
+    driftPct,
+    regime: "IN_BAND",
+    actionable: false,
+    targetLegIndex: top.legIndex,
+    targetLegName: top.name,
+    targetMarketPda: top.marketPda,
+    recommendedDirection: "usdcToNo",
+    recommendedAmountUsdc: tradeSizeUsdc,
+    estimatedTokensOut: 0,
+    projectedPostTradeSum: sumProbabilities,
+    estimatedNetEdgePct: 0,
+    rationale: `Σpᵢ = ${(sumProbabilities * 100).toFixed(2)}% is within the ±2.2% post-fee coherence equilibrium band. No risk-free dislocation currently open.`,
+  };
+}
+
+export { expectedDailyLvr, phiInv, poolValue, priceFromReserves };

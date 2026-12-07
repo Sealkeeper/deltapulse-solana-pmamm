@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.keys/
+artifacts_qa/
+*.mp4
+*.keypair.json
+devnet-wallet.json
+.env
+.env.local
+*.log
+.DS_Store
